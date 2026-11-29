@@ -84,7 +84,7 @@ Then send `/invite` to your bot and share the link. Matching runs at `DAILY_HOUR
 pip install '.[test]' && pytest
 ```
 
-46 tests run with fake Claude and Telegram clients, so they make no network calls and cost nothing. They cover:
+48 tests run with fake Claude and Telegram clients, so they make no network calls and cost nothing. They cover:
 - **Lifecycle:** strangers get no request button, earlier requests can still be approved, single-use invites, consent, CV upload (including scanned and oversized
   files), preferences, activation and first matches
 - **Data:** encryption at rest, `/deleteme` removing every row, and the v1 to v2 migration keeping the owner's data
