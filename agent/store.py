@@ -9,8 +9,25 @@ Schema versions are tracked with PRAGMA user_version and migrated in place.
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
+import re
 import secrets
 import sqlite3
+
+# Words that vary between listings of the same employer ("Save The Children" / "Save The Children Australia").
+_COMPANY_FILLER = {"the", "pty", "ltd", "limited", "inc", "co", "group", "australia", "aus", "au", "anz"}
+# Common short forms, so "Vic Institute of ..." and "Victorian Institute of ..." match.
+_ABBREVIATIONS = {"vic": "victorian", "victoria": "victorian", "govt": "government", "gov": "government",
+                  "dept": "department", "uni": "university", "intl": "international", "natl": "national"}
+
+
+def _words(text: str | None) -> list[str]:
+    return re.findall(r"[a-z0-9]+", (text or "").lower().replace("&", " and "))
+
+
+def role_key(title: str | None, company: str | None) -> tuple[str, str]:
+    """A key that is the same for re-listings of one role, despite small differences in the names."""
+    company_words = [_ABBREVIATIONS.get(w, w) for w in _words(company) if w not in _COMPANY_FILLER]
+    return " ".join(_words(title)), " ".join(company_words)
 
 V1 = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -312,7 +329,7 @@ class UserStore:
         return _match(row) if row else None
 
     def digest_candidates(self, min_score: int, limit: int) -> list[dict]:
-        """Best unsent matches, one per (title, company): job boards often re-list the same role.
+        """Best unsent matches, one per role (see `role_key`): job boards often re-list the same role.
 
         Re-listings of a role already sent (or decided on) are marked skipped so they never resurface.
         """
@@ -322,13 +339,13 @@ class UserStore:
                WHERE m.user_id = ? AND m.status = 'scored' AND m.score >= ? AND m.verdict != 'no'
                ORDER BY m.score DESC, COALESCE(j.posted_at, j.first_seen_at) DESC""",
             (self.user_id, min_score)).fetchall()
-        handled = {(r["t"], r["c"]) for r in self.db.execute(
-            """SELECT lower(trim(j.title)) AS t, lower(trim(COALESCE(j.company, ''))) AS c
+        handled = {role_key(r["title"], r["company"]) for r in self.db.execute(
+            """SELECT j.title, j.company
                FROM matches m JOIN jobs j ON j.id = m.job_id WHERE m.user_id = ? AND m.status != 'scored'""",
             (self.user_id,))}
         picked = []
         for row in rows:
-            key = (row["title"].strip().lower(), (row["company"] or "").strip().lower())
+            key = role_key(row["title"], row["company"])
             if key in handled:
                 self.set_status(row["job_id"], "skipped")
                 continue

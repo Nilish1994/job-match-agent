@@ -66,6 +66,35 @@ def test_relisted_jobs_are_sent_once(agent):
     assert agent.store.match(later["id"])["status"] == "skipped"
 
 
+def test_relistings_under_slightly_different_company_names_are_sent_once(agent):
+    pairs = [("Developer & Integration Specialist", "Vic Institute of Forensic Medicine",
+              "Developer and Integration Specialist", "Victorian Institute of Forensic Medicine"),
+             ("Full Stack Data Engineer", "Save The Children", "Full Stack Data Engineer", "Save the Children Australia"),
+             ("Python Developer", "Acme Pty Ltd", "Python Developer", "ACME")]
+    jobs = []
+    for n, (title_a, company_a, title_b, company_b) in enumerate(pairs):
+        a, b = make_job(10 + 2 * n, title=title_a), make_job(11 + 2 * n, title=title_b)
+        a["company_name"], b["company_name"] = company_a, company_b
+        jobs += [a, b]
+    other = make_job(30, title="Python Developer")
+    other["company_name"] = "Acme Health"                 # a different employer is kept
+    jobs.append(other)
+    agent.store.save_jobs(jobs)
+    for job in jobs:
+        agent.store.save_score(job["id"], JobScore(job_id=job["id"], score=80, verdict="strong", reasons=[],
+                                                   gaps=[], red_flags=[]), "m")
+    picked = agent.store.digest_candidates(70, 10)
+    assert len(picked) == 4
+    assert sorted(agent.store.match(j["id"])["status"] for j in jobs).count("skipped") == 3
+
+
+def test_role_key_normalises_names():
+    from agent.store import role_key
+    assert role_key("  Full Stack  Developer ", "The Acme Group") == role_key("full stack developer", "Acme")
+    assert role_key("Developer", "Acme") != role_key("Developer", "Acme Health")
+    assert role_key("Developer", None) == ("developer", "")
+
+
 def test_daily_due_waits_for_the_hour(agent):
     assert not agent.daily_due(at=datetime(2026, 11, 16, 19, 0, tzinfo=timezone.utc))  # 6am Melbourne
     assert agent.daily_due(at=MELB_9AM)
