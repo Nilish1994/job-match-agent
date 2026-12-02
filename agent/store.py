@@ -83,7 +83,7 @@ CREATE INDEX ix_matches_user_status ON matches_v2(user_id, status, score DESC);
 ALTER TABLE api_usage ADD COLUMN user_id INTEGER;
 """
 
-STATUSES = {"scored", "sent", "approved", "skipped", "applied", "interview", "rejected", "no_reply"}
+STATUSES = {"scored", "sent", "approved", "skipped", "closed", "applied", "interview", "rejected", "no_reply"}
 USER_STATUSES = {"consent", "cv", "prefs", "review", "active", "paused"}
 
 
@@ -341,7 +341,8 @@ class UserStore:
             (self.user_id, min_score)).fetchall()
         handled = {role_key(r["title"], r["company"]) for r in self.db.execute(
             """SELECT j.title, j.company
-               FROM matches m JOIN jobs j ON j.id = m.job_id WHERE m.user_id = ? AND m.status != 'scored'""",
+               FROM matches m JOIN jobs j ON j.id = m.job_id
+               WHERE m.user_id = ? AND m.status NOT IN ('scored', 'closed')""",
             (self.user_id,))}
         picked = []
         for row in rows:

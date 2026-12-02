@@ -228,3 +228,87 @@ def test_bad_weekday_is_rejected(monkeypatch):
     monkeypatch.setenv("RUN_WEEKDAY", "someday")
     with pytest.raises(ValueError):
         Settings()
+
+
+def open_check_jobs(agent, scores):
+    jobs = [make_job(40 + n, title=f"Role {n}") for n in range(len(scores))]
+    for job in jobs:
+        job["company_name"] = f"Company {job['id']}"
+    agent.store.save_jobs(jobs)
+    for job, score in zip(jobs, scores):
+        agent.store.save_score(job["id"], JobScore(job_id=job["id"], score=score, verdict="strong", reasons=[],
+                                                   gaps=[], red_flags=[]), "m")
+    agent.http = object()                                  # any client: still_open is patched below
+    return [job["id"] for job in jobs]
+
+
+def test_closed_adverts_are_replaced_by_the_next_best(agent):
+    ids = open_check_jobs(agent, [95, 90, 85, 80, 75, 72, 71])
+    answers = {ids[0]: False, ids[2]: False, ids[4]: None}  # None = can't tell, so it is still sent
+    with patch.object(feed, "still_open", side_effect=lambda url, http, job_id: answers.get(job_id, True)) as check:
+        assert agent.send_digest(fetched=7, scored=7, problem=None) == 5
+    sent = [i for i in ids if agent.store.match(i)["status"] == "sent"]
+    assert sent == [ids[1], ids[3], ids[4], ids[5], ids[6]]
+    assert agent.store.match(ids[0])["status"] == agent.store.match(ids[2])["status"] == "closed"
+    assert check.call_count == 7
+    assert "Skipped 2 adverts that had already closed" in agent.tg.sent[0]["text"]
+
+
+def test_open_check_stops_once_the_digest_is_full(agent):
+    ids = open_check_jobs(agent, [95, 90, 85, 80, 75, 72, 71])
+    with patch.object(feed, "still_open", return_value=True) as check:
+        agent.send_digest(fetched=7, scored=7, problem=None)
+    assert check.call_count == 5 and agent.store.match(ids[5])["status"] == "scored"
+
+
+def test_open_check_can_be_turned_off(agent):
+    open_check_jobs(agent, [95, 90])
+    agent.settings = type(agent.settings)(**{**agent.settings.__dict__, "check_open_adverts": False})
+    with patch.object(feed, "still_open") as check:
+        assert agent.send_digest(fetched=2, scored=2, problem=None) == 2
+    assert check.call_count == 0
+
+
+def test_all_closed_says_so(agent):
+    open_check_jobs(agent, [95])
+    with patch.object(feed, "still_open", return_value=False):
+        assert agent.send_digest(fetched=1, scored=1, problem=None) == 0
+    assert "No new matches" in agent.tg.sent[-1]["text"] and "Skipped 1 advert that" in agent.tg.sent[-1]["text"]
+
+
+def test_a_repost_of_a_closed_role_can_still_be_sent(agent):
+    ids = open_check_jobs(agent, [95])
+    with patch.object(feed, "still_open", return_value=False):
+        agent.send_digest(fetched=1, scored=1, problem=None)
+    repost = make_job(60, title="Role 0")
+    repost["company_name"] = f"Company {ids[0]}"
+    agent.store.save_jobs([repost])
+    agent.store.save_score(repost["id"], JobScore(job_id=repost["id"], score=95, verdict="strong", reasons=[],
+                                                  gaps=[], red_flags=[]), "m")
+    with patch.object(feed, "still_open", return_value=True):
+        assert agent.send_digest(fetched=1, scored=1, problem=None) == 1
+
+
+@pytest.mark.parametrize("response, expected", [
+    (httpx.Response(200, json={"open": True}), True),
+    (httpx.Response(200, json={"open": False}), False),
+    (httpx.Response(200, json={"open": None}), None),
+    (httpx.Response(404, json={"detail": "job not found"}), None),
+    (httpx.Response(405), None),
+    (httpx.Response(500), None),
+    (httpx.Response(200, text="not json"), None),
+])
+def test_still_open_reads_the_feed_answer(response, expected):
+    seen = []
+    def handler(request):
+        seen.append(str(request.url))
+        return response
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    assert feed.still_open("http://api:8000/feed/jobs/", client, "abc") is expected
+    assert seen == ["http://api:8000/feed/jobs/abc/open"]
+
+
+def test_still_open_survives_network_errors():
+    def handler(request):
+        raise httpx.ConnectError("down")
+    assert feed.still_open("http://api:8000/feed/jobs", httpx.Client(transport=httpx.MockTransport(handler)), "x") is None
