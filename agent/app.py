@@ -121,12 +121,14 @@ class Agent:
         return scored, None
 
     def send_digest(self, fetched: int, scored: int, problem: str | None) -> int:
-        matches = self.store.digest_candidates(self.settings.min_score, self.settings.max_digest)
+        matches, closed = self.open_matches()
+        skipped = f"\n🚫 Skipped {closed} advert{'s' if closed > 1 else ''} that had already closed." if closed else ""
         if not matches:
             note = f"No new matches above {self.settings.min_score} today ({fetched} new jobs, {scored} scored)."
-            self.tg.send(self.chat, note + (f"\n⚠️ {esc(problem)}" if problem else ""))
+            self.tg.send(self.chat, note + skipped + (f"\n⚠️ {esc(problem)}" if problem else ""))
             return 0
         header = f"☀️ <b>{len(matches)} job match{'es' if len(matches) > 1 else ''}</b> from {fetched} new jobs ({scored} scored)."
+        header += skipped
         if problem:
             header += f"\n⚠️ {esc(problem)}"
         self.tg.send(self.chat, header)
@@ -134,6 +136,25 @@ class Agent:
             self.tg.send(self.chat, self.card(match), self.card_buttons(match))
             self.store.set_status(match["job_id"], "sent")
         return len(matches)
+
+    def open_matches(self) -> tuple[list[dict], int]:
+        """The best digest candidates whose adverts haven't closed, and how many closed ones were set aside.
+
+        A check that can't tell (Adzuna down, quota used up, too many similar titles) lets the match through.
+        """
+        limit = self.settings.max_digest
+        checking = self.settings.check_open_adverts and self.http is not None
+        spare = self.settings.open_check_spare if checking else 0
+        matches, closed = [], 0
+        for match in self.store.digest_candidates(self.settings.min_score, limit + spare):
+            if len(matches) == limit:
+                break
+            if checking and feed.still_open(self.settings.feed_url, self.http, match["job_id"]) is False:
+                self.store.set_status(match["job_id"], "closed")
+                closed += 1
+                continue
+            matches.append(match)
+        return matches, closed
 
     def send_follow_ups(self) -> int:
         due = self.store.due_follow_ups()
@@ -334,7 +355,7 @@ class Agent:
 
     def stats_text(self) -> str:
         counts = self.store.counts()
-        order = ["sent", "approved", "applied", "interview", "rejected", "no_reply", "skipped"]
+        order = ["sent", "approved", "applied", "interview", "rejected", "no_reply", "skipped", "closed"]
         lines = ["<b>Pipeline</b>"] + [f"• {status.replace('_', ' ')}: {counts.get(status, 0)}" for status in order]
         usage = self.store.usage_since(now() - timedelta(days=30))
         price_in, price_out = PRICES.get(self.settings.score_model, PRICES["claude-opus-5-5"])

@@ -40,6 +40,10 @@ class Settings:
     run_weekday: int | None = field(default_factory=_weekday)  # 0 = Monday ... 6 = Sunday
     min_score: int = field(default_factory=lambda: _int("MIN_SCORE", 70))
     max_digest: int = field(default_factory=lambda: _int("MAX_DIGEST", 5))
+    # Before sending, ask melbourne-tech-jobs whether each advert is still listed on Adzuna (1 API call each),
+    # looking at up to `open_check_spare` extra matches to replace closed ones.
+    check_open_adverts: bool = field(default_factory=lambda: os.environ.get("CHECK_OPEN_ADVERTS", "1") != "0")
+    open_check_spare: int = field(default_factory=lambda: _int("OPEN_CHECK_SPARE", 5))
     score_batch: int = field(default_factory=lambda: _int("SCORE_BATCH", 8))
     max_scored_per_run: int = field(default_factory=lambda: _int("MAX_SCORED_PER_RUN", 150))  # per user
     max_drafts_per_day: int = field(default_factory=lambda: _int("MAX_DRAFTS_PER_DAY", 10))  # per user

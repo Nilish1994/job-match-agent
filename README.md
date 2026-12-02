@@ -51,6 +51,7 @@ melbourne-tech-jobs ──► /feed/jobs ──► shared jobs table
 | **Multi-user isolation** | Shared job data lives in one table. Everything personal goes through a `UserStore` scoped to one user, so one user's Telegram buttons can't read or change another's matches. Tests check this. |
 | **Scoring** | A rules prefilter skips jobs that clearly don't fit. Claude then scores the rest in batches against the profile: 0–100, a verdict, reasons, gaps and red flags. Results are validated with Pydantic, and server-side refusal fallback is on. |
 | **Application kit** | A tailored CV and cover letter rendered with ReportLab, plus screening answers built from the user's own preferences. |
+| **Closed adverts** | Before a match is sent, melbourne-tech-jobs asks Adzuna's API whether the advert is still listed (one request from its shared quota ledger). Closed adverts are set aside and the next best match takes their place; if the check can't tell, the match is sent anyway. |
 | **Cost control** | Each user has a per-run scoring cap and a daily draft cap. A weekly budget for all users combined pauses scoring and drafting and alerts the owner once. Token usage is recorded per user, and `/users` shows each user's activity and cost for the owner. |
 | **Reliability** | A resumable feed cursor, per-user error isolation in the weekly run, and in-place SQLite schema migrations (`PRAGMA user_version`). The single-user v1 database migrates to multi-user with the original owner's data intact. |
 
@@ -84,12 +85,12 @@ Then send `/invite` to your bot and share the link. Matching runs at `DAILY_HOUR
 pip install '.[test]' && pytest
 ```
 
-48 tests run with fake Claude and Telegram clients, so they make no network calls and cost nothing. They cover:
+61 tests run with fake Claude and Telegram clients, so they make no network calls and cost nothing. They cover:
 - **Lifecycle:** strangers get no request button, earlier requests can still be approved, single-use invites, consent, CV upload (including scanned and oversized
   files), preferences, activation and first matches
 - **Data:** encryption at rest, `/deleteme` removing every row, and the v1 to v2 migration keeping the owner's data
 - **Isolation:** cross-user button presses
-- **Running and cost:** budget caps, pause and resume, the weekly run and follow-ups
+- **Running and cost:** closed adverts replaced before sending, budget caps, pause and resume, the weekly run and follow-ups
 - **Application kit:** PDFs that contain only profile facts
 - **Logging:** request URLs (which contain the bot token) are never logged
 
